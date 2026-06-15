@@ -27,6 +27,7 @@ data/**
 !data/**/README.md
 figures/
 outputs/
+.jpeg
 
 # OS
 .DS_Store

@@ -1,0 +1,248 @@
+---
+title: "Steppe Eagle Flyway Analysis — Brief Update"
+author: "James Grecian, RSPB Centre for Conservation Science"
+date: today
+format:
+  html:
+    toc: false
+    embed-resources: true
+    theme: cosmo
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(move2)
+library(sf)
+library(terra)
+library(tidyterra)
+library(rnaturalearth)
+library(patchwork)
+library(gt)
+library(here)
+source(here("R/make_map_furniture.R"))
+source(here("R/check_deployment_window.r"))
+
+laea_crs          <- "+proj=laea +lat_0=30 +lon_0=50 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+gap_threshold     <- 72   # hours
+min_duration_days <- 60
+```
+
+```{r load-data}
+# load and flatten each move2 file to a tibble
+dat_1 <- readRDS(here("data/raw/tracking/steppe_eagles_581388215.rds"))
+
+# flatten move2 structure
+dat_1 <- dat_1 |>
+#  mt_as_event_attribute(everything()) |>
+  mutate(lon = st_coordinates(dat_1)[, 1],
+         lat = st_coordinates(dat_1)[, 2]) |>
+  st_drop_geometry() |>
+  as_tibble()
+
+# remove duplicate timestamps per individual before any further processing
+dat_1 <- dat_1 |>
+  arrange(deployment_id, timestamp) |>
+  distinct(deployment_id, timestamp, .keep_all = TRUE)
+
+# load second data set
+dat_2 <- readRDS(here("data/raw/tracking/steppe_eagles_5960106361.rds"))
+
+# flatten move2 structure
+dat_2 <- dat_2 |>
+#  mt_as_event_attribute(everything()) |>
+  mutate(lon = st_coordinates(dat_2)[, 1],
+         lat = st_coordinates(dat_2)[, 2]) |>
+  st_drop_geometry() |>
+  as_tibble()
+
+# remove duplicate timestamps per individual before any further processing
+dat_2 <- dat_2 |>
+  arrange(deployment_id, timestamp) |>
+  distinct(deployment_id, timestamp, .keep_all = TRUE)
+
+dat_1 <- dat_1 |> mutate(owner = "Efrat & Sapir")
+dat_2 <- dat_2 |> mutate(owner = "ACBK")
+dat <- dat_1 |> rbind(dat_2)
+
+dat <- dat |> filter(!is.na(lat), !is.na(lon))
+
+
+# attach projected x/y for displacement calculation and mapping
+xy <- dat |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326, remove = FALSE) |>
+  st_transform(laea_crs) |>
+  st_coordinates()
+dat$x <- xy[, 1]
+dat$y <- xy[, 2]
+
+# intervals (hours from previous fix within each deployment)
+dat <- dat |>
+  arrange(deployment_id, timestamp) |>
+  group_by(deployment_id) |>
+  mutate(interval = as.numeric(difftime(timestamp, lag(timestamp), units = "hours"))) |>
+  ungroup()
+
+# minimum-duration filter
+n_ingested <- n_distinct(dat$deployment_id)
+
+drop_track_id <- dat |>
+  group_by(deployment_id) |>
+  summarise(duration_days = as.numeric(difftime(max(timestamp), min(timestamp),
+                                                units = "days")),
+            .groups = "drop") |>
+  filter(duration_days < min_duration_days) |>
+  pull(deployment_id)
+
+dat <- dat |> filter(!deployment_id %in% drop_track_id)
+n_retained <- n_distinct(dat$deployment_id)
+
+# segment tracks at gaps exceeding the threshold
+dat <- dat |>
+  arrange(deployment_id, timestamp) |>
+  group_by(deployment_id) |>
+  mutate(
+    segment_id  = cumsum(replace_na(interval, 0) > gap_threshold) + 1L,
+    subtrack_id = paste(deployment_id, sprintf("%02d", segment_id), sep = "_")
+  ) |>
+  ungroup()
+```
+
+## Overview
+
+This document summarises current progress on the collation and quality control of Steppe Eagle telemetry data being assembled to support the Steppe Eagle Flyway Consortium. Two Movebank studies have been ingested, contributing `r n_ingested` deployments; `r n_retained` are retained for analysis after a minimum-duration filter of `r min_duration_days` days. Analytical approaches for movement modelling and threat-exposure mapping are still being finalised and are not represented here.
+
+*Working document — outputs not for circulation outside the project team.*
+
+## Data summary
+
+```{r summary-table}
+displacement <- dat |>
+  group_by(deployment_id) |>
+  arrange(timestamp, .by_group = TRUE) |>
+  mutate(net_disp_km = sqrt((x - first(x))^2 + (y - first(y))^2) / 1000) |>
+  summarise(max_net_disp_km = max(net_disp_km, na.rm = TRUE), .groups = "drop")
+
+summary_table <- dat |>
+  group_by(owner, deployment_id) |>
+  summarise(
+    duration_days = as.numeric(difftime(max(timestamp), min(timestamp), units = "days")),
+    n_gaps        = sum(interval > gap_threshold, na.rm = TRUE),
+    mean_gap_h    = mean(interval[interval > gap_threshold], na.rm = TRUE),
+    max_gap_h     = max(interval, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  left_join(displacement, by = "deployment_id") |>
+  select(owner, deployment_id, duration_days, max_net_disp_km,
+         n_gaps, mean_gap_h, max_gap_h)
+
+summary_table |>
+  gt() |>
+  cols_label(
+    owner           = "Data owner",
+    deployment_id   = "Deployment ID",
+    duration_days   = "Duration (days)",
+    max_net_disp_km = "Max displacement (km)",
+    n_gaps          = "Gaps (> 72 h)",
+    mean_gap_h      = "Mean gap (h)",
+    max_gap_h       = "Largest gap (h)"
+  ) |>
+  fmt_number(columns = c(duration_days, max_net_disp_km), decimals = 0) |>
+  fmt_number(columns = c(mean_gap_h, max_gap_h),          decimals = 1) |>
+  sub_missing(missing_text = "—") |>
+  tab_options(table.font.size = px(12)) |>
+  opt_interactive(use_search = TRUE, use_sorting = TRUE, use_pagination = FALSE)
+```
+
+## A note on data gaps
+
+Most tracks contain extended periods with no fixes. Discussion with Ron Efrat suggests this is due to solar-charging failure on the tags: when birds are sedentary — on stopovers or wintering grounds — the panels on the lower back are largely covered by feathers, and the battery does not recharge.
+
+For flyway analysis we ideally need uninterupted regularised flight paths. As an interim approach, each track is split at gaps exceeding 72 hours and each resulting segment is treated as an independent unit for movement modelling. This avoids interpolating across data-poor periods and produces tractable inputs for state-space models. The 72-hour threshold is open for discussion.
+
+## Spatial coverage
+
+```{r track-map}
+#| out-width: 100%
+#| fig-width: 10
+#| fig-height: 15
+
+furniture <- make_map_furniture(xmin = 20, xmax = 80,
+                                ymin = -10, ymax = 55,
+                                crs  = laea_crs)
+
+world_shp <- ne_countries(scale = 50, returnclass = "sf") |>
+  st_make_valid() |>
+  st_crop(furniture$flyway_wgs84) |>
+  st_transform(laea_crs) |>
+  st_make_valid() |>
+  st_crop(furniture$flyway)
+
+dat_sf <- dat |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) |>
+  st_transform(laea_crs)
+
+p1 <- ggplot() +
+  labs(title = "Efrat & Sapir") +
+  theme_minimal(base_size = 8) +
+  geom_sf(data = world_shp, fill = "grey75", colour = "grey50", linewidth = 0.2) +
+  geom_sf(data = dat_sf |> filter(owner == "Efrat & Sapir"), colour = "firebrick", size = 0.1, alpha = 0.5) +
+  geom_sf(data = furniture$cookie, fill = "white", colour = NA) +
+  geom_sf(data = furniture$flyway, fill = NA) +
+  coord_sf(xlim = furniture$xlim, ylim = furniture$ylim, expand = FALSE, crs = laea_crs, clip = "off") +
+  facet_wrap(~ deployment_id, ncol = 4) +
+  theme(axis.text = element_blank(),
+        axis.title = element_blank(),
+        plot.title = element_text(face = "bold", hjust = 0.5)) +
+  geom_sf_text(data = furniture$parallels, aes(label = label),
+               size = 2.5, colour = "grey40",
+               nudge_x = -250000, hjust = 1) +
+  geom_sf_text(data = furniture$meridians, aes(label = label),
+               size = 2.5, colour = "grey40",
+               nudge_y = -250000, vjust = 1)
+
+p2 <- ggplot() +
+  labs(title = "ACBK") +
+  theme_minimal(base_size = 8) +
+  geom_sf(data = world_shp, fill = "grey75", colour = "grey50", linewidth = 0.2) +
+  geom_sf(data = dat_sf |> filter(owner == "ACBK"), colour = "firebrick", size = 0.1, alpha = 0.5) +
+  geom_sf(data = furniture$cookie, fill = "white", colour = NA) +
+  geom_sf(data = furniture$flyway, fill = NA) +
+  coord_sf(xlim = furniture$xlim, ylim = furniture$ylim, expand = FALSE, crs = laea_crs, clip = "off") +
+  facet_wrap(~ deployment_id, ncol = 4) +
+  theme(axis.text = element_blank(),
+        axis.title = element_blank(),
+        plot.title = element_text(face = "bold", hjust = 0.5)) +
+  geom_sf_text(data = furniture$parallels, aes(label = label),
+               size = 2.5, colour = "grey40",
+               nudge_x = -250000, hjust = 1) +
+  geom_sf_text(data = furniture$meridians, aes(label = label),
+               size = 2.5, colour = "grey40",
+               nudge_y = -250000, vjust = 1)
+
+p1
+p2
+  
+  
+  
+```
+
+*Each panel shows one deployment's full trajectory across the Central Asian–East African flyway. Country outlines from Natural Earth.*
+
+
+## Threat context
+
+```{r hfp-map}
+knitr::include_graphics(here("figures/hfp_flyway_panel_2017-2021.jpg"))
+```
+
+*Human Footprint Index across the flyway (HFP-100 v1.2, 2021). This will be combined with population-level movement surfaces in the next phase to identify exposure hotspots.*
+
+## Next steps
+
+- Continue development of pipeline -- regularise flight paths using a state space model fitted using the `aniMotum` R package
+- Include further data sets from collaborators and continue outreach for MoUs
+- First-pass exposure analysis using HFP and other threat layers (powerlines, wind energy, land use)
