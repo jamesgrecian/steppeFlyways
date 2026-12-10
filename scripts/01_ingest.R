@@ -264,11 +264,17 @@ source("R/read_karyakin_kml.R")
 fn <- list.files("data/raw/tracking/Karyakin", full.names = TRUE)
 
 # load and process the kml files and convert to sf tibble
+# no tag IDs in the KML files; tag_local_identifier added empty to match the
+# other flat-file studies
 dat <- read_karyakin_kml(fn, tz = "UTC")
-dat <- dat |> rename(individual_local_identifier = track_id)
+dat <- dat |>
+  rename(individual_local_identifier = track_id) |>
+  mutate(tag_local_identifier = NA_character_)
+
 
 # save as move2 object and output
-dat_mt <- mt_as_move2(dat, time_column = "timestamp", track_id_column = "individual_local_identifier")
+dat_mt <- mt_as_move2(dat, time_column = "timestamp", track_id_column = "individual_local_identifier") |>
+  mt_as_track_attribute(tag_local_identifier)
 saveRDS(dat_mt, "data/raw/tracking/steppe_eagles_Karyakin.rds")
 
 # ends
