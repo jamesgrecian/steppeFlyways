@@ -14,20 +14,46 @@
 # OAuth tokens
 .httr-oauth
 
-# knitr / RMarkdown caches and intermediates
+# knitr / RMarkdown / Quarto caches and intermediates
 *_cache/
 /cache/
 *.utf8.md
 *.knit.md
+/.quarto/
+_freeze/
 
-# ignore everything in data/ and outputs/
-# but track READMEs that document the data
+# data, figures and outputs: never commit
+# READMEs that document the data are still tracked
 data/**
 !data/**/
 !data/**/README.md
 figures/
 outputs/
-.jpeg
+
+# rendered documents: track the .qmd source only
+*.html
+*_files/
+
+# images and rasters, wherever they end up
+*.jpeg
+*.jpg
+*.png
+*.pdf
+*.tif
+*.tiff
+
+# data formats, as a safety net outside data/
+*.rds
+*.rda
+*.RData
+*.csv
+*.gpkg
+*.shp
+*.shx
+*.dbf
+*.prj
+*.kml
+*.kmz
 
 # OS
 .DS_Store
