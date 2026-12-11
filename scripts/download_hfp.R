@@ -10,7 +10,7 @@
 
 library(terra)
 library(sf)
-source("R/download_hfp_year.r")
+source("R/download_hfp_year.R")
 
 # Flyway bounding box in WGS84
 flyway_wgs84 <- st_bbox(c(xmin = 20, xmax = 80, ymin = -10, ymax = 60)) |>
