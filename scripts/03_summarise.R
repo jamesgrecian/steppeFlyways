@@ -102,7 +102,9 @@ summary_table <- dat |>
     # time since previous fix (NA for the first fix of each track)
     interval_h = as.numeric(difftime(timestamp, lag(timestamp), units = "hours")),
     # great-circle distance of each fix from the track's first fix
-    disp_km    = as.numeric(st_distance(geometry, geometry[1])) / 1000
+    disp_km    = as.numeric(st_distance(geometry, geometry[1])) / 1000,
+    # great-circle distance from the previous fix (NA for the first fix)
+    step_km    = c(NA, as.numeric(st_distance(geometry[-n()], geometry[-1], by_element = TRUE)) / 1000)
   ) |>
   st_drop_geometry() |>
   summarise(
@@ -114,6 +116,10 @@ summary_table <- dat |>
     median_fix_h    = median(interval_h, na.rm = TRUE),
     max_net_disp_km = max(disp_km),
     n_gaps          = sum(interval_h > gap_threshold_h, na.rm = TRUE),
+    # tracks are split at each gap, so segments = gaps + 1
+    n_segments      = n_gaps + 1L,
+    # distance travelled within segments; steps spanning a gap are not counted
+    total_dist_km   = sum(step_km[which(interval_h <= gap_threshold_h)]),
     # if/else avoids NaN for tracks with no gaps
     mean_gap_h      = if (any(interval_h > gap_threshold_h, na.rm = TRUE))
       mean(interval_h[interval_h > gap_threshold_h], na.rm = TRUE) else NA_real_,
