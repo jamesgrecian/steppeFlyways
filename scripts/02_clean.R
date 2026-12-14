@@ -286,6 +286,10 @@ dat <- readRDS("data/raw/tracking/steppe_eagles_Karyakin.rds")
 dat <- dat[!sf::st_is_empty(dat), ]
 dat <- dat |> mt_filter_unique("first")
 
+# 177-Uragan: locations west of 40°E are erroneous (visual review of QC plots, 2026-12-11)
+lon <- st_coordinates(dat)[, 1]
+dat <- dat[!(mt_track_id(dat) == "177-Uragan" & lon < 40), ]
+
 # run outlier flagging
 clean_track <- dat |> flag_outliers(v_max = 40, plot_dir = "figures/qc")
 

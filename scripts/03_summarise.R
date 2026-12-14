@@ -13,6 +13,8 @@
 # Tracks duplicated across studies are flagged in a duplicate_of column; they
 # stay in this table for data holders to check but are excluded from analysis.
 
+# The script also prints the summary numbers used in the methods section.
+
 # load libraries
 library(tidyverse)
 library(sf)
@@ -28,7 +30,7 @@ stationary_km   <- 1    # distance from final fix counted as stationary (GPS)
 #########################
 
 # one move2 object per study, output from the cleaning script
-fn <- list.files("data/cleaned", full.names = T)
+fn <- list.files("data/cleaned", pattern = "\\.rds$", full.names = T)
 
 # Movebank studies and those converted from flat files differ in their track
 # ID column (deployment_id vs individual_local_identifier) and in which
@@ -88,6 +90,9 @@ studies <- tribble(
 dat <- dat |>
   left_join(studies, by = "study") |>
   mutate(owner = factor(owner, levels = unique(studies$owner)))
+
+# stop if any study is missing from the owner lookup
+stopifnot(!any(is.na(dat$owner)))
 
 #########################
 ### Trip calculations ###
@@ -288,17 +293,27 @@ duplicates <- tribble(
 collab_table <- collab_table |>
   left_join(duplicates, by = c("study", "individual"))
 
-# stop if any duplicate failed to match a track
-stopifnot(sum(!is.na(collab_table$duplicate_of)) == nrow(duplicates))
+# stop if any duplicate failed to match a track; counts birds rather than
+# rows so a bird split across deployments does not trip the check
+stopifnot(n_distinct(collab_table$individual[!is.na(collab_table$duplicate_of)]) == nrow(duplicates))
 
 ########################
 ### Methods summary ###
 ########################
 
-# headline numbers for the methods, excluding tracks duplicated in another study
-methods_tbl <- collab_table |>
-  filter(is.na(duplicate_of))
+# drop animals that moved less than 50 km from their first location (n = 6)
+# all of which were tracked for less than 60 d, leaving 110 individuals.
+drop_id <- collab_table |> filter(is.na(duplicate_of), max_net_disp_km < 50) |> pull(individual)
+drop_id
 
+# headline numbers for the methods
+# exclude tracks duplicated in another study
+# also exclude the dropped animals
+methods_tbl <- collab_table |>
+  filter(is.na(duplicate_of),
+         max_net_disp_km >= 50)
+
+# summarise
 methods_tbl |>
   summarise(n_studies     = n_distinct(study),
             n_owners      = n_distinct(owner),
@@ -312,7 +327,7 @@ methods_tbl |>
 # the same by data holder, for a supplementary table or a sanity check
 methods_tbl |>
   group_by(owner) |>
-  summarise(n_individuals = n_distinct(individual),
+  summarise(n_individuals = n_distinct(paste(study, individual)),
             n_tracks      = n(),
             first_year    = year(min(start_date)),
             last_year     = year(max(end_date)),
