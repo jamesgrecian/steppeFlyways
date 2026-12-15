@@ -371,3 +371,15 @@ collab_table <- collab_table |>
 write.csv(collab_table, "outputs/collaborator_summary_table.csv", row.names = FALSE, na = "")
 
 # ends
+
+
+# tracks that ended with a long stationary period: possible death or tag loss
+collab_table |>
+  filter(is.na(duplicate_of), stationary_days > 30) |>
+  select(owner, individual, end_date, stationary_days,
+         fixes_per_day_end, fixes_per_day_all, voltage_end, voltage_prior, temp_sd_end) |>
+  arrange(desc(stationary_days))
+
+
+
+

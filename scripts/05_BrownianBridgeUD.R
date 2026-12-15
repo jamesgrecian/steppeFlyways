@@ -34,43 +34,15 @@ laea_crs <- "+proj=laea +lat_0=30 +lon_0=70 +x_0=0 +y_0=0 +datum=WGS84 +units=m 
 ### Load data ###
 #################
 
-# load all data and subset to 4 hr intervals
-# exclude ACBK individuals that are duplicated in RRRCN dataset
+# load the common analysis dataset from 04_trim.R
+dat <- readRDS("data/processed/steppe_eagles_complete_4h.rds")
 
-# find data sets
-files <- list.files("data/cleaned", pattern = "\\.rds$", full.names = T)
-files <- files[!grepl("5960106361", files)] # drop ACBK duplicates
-
-# movebank studies don't have to have the exact same columns
-# this means combining multiple datasets will fail
-# pull only columns needed for dBBMM
-dat <- lapply(files, \(f) readRDS(f) |>
-                mt_filter_per_interval(unit = "4 hours", criterion = "first") |>
-                select(timestamp, individual_local_identifier) |>
-                select_track_data(individual_local_identifier)) |>
-  mt_stack(.track_combine = "check_unique")
-
-##################
-### Exclusions ###
-##################
-
-# drop animals that moved less than 50 km from their first location
-drop_id <- c("Todd 2017 Ad F", "29", "37", "292-2-Rahit", "354-Iya", "358-Konyr")
-dat <- dat |> filter_track_data(!individual_local_identifier %in% drop_id)
-
-# manual edits
-# RRRCN tracks reviewed against the QC plots (2026-12-11):
-#    352-Nayzagai: 3 days at the nest then 2 days 13 months later, dropped
-#    225-Shira: no useful data after January 2021, removed
-dat <- dat |> filter_track_data(individual_local_identifier != "352-Nayzagai")
-dat <- dat[!(mt_track_id(dat) == "225-Shira" & mt_time(dat) >= as.POSIXct("2021-02-01", tz = "UTC")), ]
+# reproject to the equal-area projection
+dat_prj <- dat |> st_transform(laea_crs)
 
 #############
 ### dBBMM ###
 #############
-
-# reproject to the equal-area projection
-dat_prj <- dat |> st_transform(laea_crs)
 
 # have a look at the lag between fixes - there are some very big lags
 lags <- as.numeric(mt_time_lags(dat, units = "min"))
@@ -296,8 +268,8 @@ p2 <- ggplot() +
         legend.key.height = unit(4, "mm")) +
   coord_sf(xlim = mf$xlim, ylim = mf$ylim, crs = laea_crs, expand = FALSE, clip = "off")   # keep last
 
-fig_width  <- 185   # mm, journal full-page width
-fig_height <- fig_width * diff(mf$ylim) / diff(mf$xlim)
+fig_width  <- 180   # mm, journal full-page width
+fig_height <- 150
 ggsave("figures/population_ud.png", p2, width = fig_width, height = fig_height,
        units = "mm", dpi = 300, device = ragg::agg_png)
 
